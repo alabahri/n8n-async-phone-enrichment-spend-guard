@@ -1,0 +1,649 @@
+{
+  "name": "01 - Async Waterfall Phone Enrichment with Monthly Cap",
+  "description": "Runs every 15 minutes (07:00-19:00 Mon-Fri) enforcing a hard 10,000-credit monthly spend cap (500 phones/mo), 3-stage exponential backoff polling (20s -> 40s -> 60s), and mobile-first number prioritization into HubSpot.",
+  "nodes": [
+    {
+      "id": "8d3bb7d2-c514-4b17-996b-7a10ec77e0cc",
+      "name": "Every 15 Min Schedule (Weekdays)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/15 7-19 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "938910a5-a944-4cc4-80d8-2c2f54dd113b",
+      "name": "HubSpot - Count Monthly Enriched Phones",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'date_d_enrichissement', operator: 'GTE', value: String($now.startOf('month').toMillis()) }, { propertyName: 'source_du_telephone', operator: 'IN', values: ['lemlist', 'numero_errone'] }] }], properties: ['hs_object_id'], limit: 1 }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "921f6cad-3e6a-4218-9c33-d8c636468819",
+      "name": "Monthly Credit Cap Remaining?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c-budget",
+              "leftValue": "={{ (($json.total || 0) * 20) < 10000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "3abfcb82-8125-4108-8b31-bdb26420341b",
+      "name": "HubSpot - Search Contacts Missing Phone",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'dernier_signal_de_recrutement', operator: 'GTE', value: String(Math.max($now.minus({ days: 60 }).startOf('day').toMillis(), Date.parse('2026-11-03T00:00:00Z'))) }, { propertyName: 'phone', operator: 'NOT_HAS_PROPERTY' }, { propertyName: 'numero_de_telephone_secondaire', operator: 'NOT_HAS_PROPERTY' }, { propertyName: 'date_d_enrichissement', operator: 'NOT_HAS_PROPERTY' }, { propertyName: 'num_associated_deals', operator: 'NOT_HAS_PROPERTY' }, { propertyName: 'tag', operator: 'NOT_HAS_PROPERTY' }] }], sorts: [{ propertyName: 'dernier_signal_de_recrutement', direction: 'DESCENDING' }], properties: ['firstname', 'lastname', 'email', 'hs_linkedin_url', 'company'], limit: 5 }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "69efbb45-34d7-44f4-8fc0-c46f8105aae1",
+      "name": "Split Contacts Batch",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "fieldToSplitOut": "results",
+        "options": {}
+      }
+    },
+    {
+      "id": "487ecef7-f35e-4adc-a865-f847ec8e46ff",
+      "name": "Enrichment API - Start Async Lookup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1100,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.lemlist.com/api/enrich",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "lemlistApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "findPhone",
+              "value": "true"
+            },
+            {
+              "name": "findEmail",
+              "value": "false"
+            },
+            {
+              "name": "linkedinUrl",
+              "value": "={{ $json.properties.hs_linkedin_url || '' }}"
+            },
+            {
+              "name": "firstName",
+              "value": "={{ $json.properties.firstname || '' }}"
+            },
+            {
+              "name": "lastName",
+              "value": "={{ $json.properties.lastname || '' }}"
+            },
+            {
+              "name": "companyName",
+              "value": "={{ $json.properties.company || '' }}"
+            },
+            {
+              "name": "companyDomain",
+              "value": "={{ String($json.properties.email || '').split('@')[1] || '' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "3d88e52d-e2da-450c-8238-ffe8d0e337ee",
+      "name": "Wait 20s (Poll 1)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        300
+      ],
+      "parameters": {
+        "amount": 20
+      },
+      "webhookId": "webhook-id-placeholder-1"
+    },
+    {
+      "id": "30efbb59-aeec-457a-898b-748fa85d962d",
+      "name": "Enrichment API - Poll Result 1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1540,
+        300
+      ],
+      "parameters": {
+        "url": "=https://api.lemlist.com/api/enrich/{{ $('Enrichment API - Start Async Lookup').item.json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "lemlistApi",
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "6ab5fc6a-400f-4f54-b5dd-53c75414f788",
+      "name": "Completed? (Attempt 1)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1760,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c-t1",
+              "leftValue": "={{ !!$json.enrichmentStatus && !['in-progress', 'pending', 'queued', 'processing'].includes($json.enrichmentStatus) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "83bfd463-9a52-4265-9eb1-f8521b85d6d0",
+      "name": "Extract & Rank Mobile-First Phone",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const p = ($json.data && $json.data.phone) || {};\nconst liste = [];\nif (!p.notFound && p.phone) { liste.push(String(p.phone).trim()); }\nif (!p.notFound && Array.isArray(p.additionalPhones)) { p.additionalPhones.forEach(function (x) { if (x) { liste.push(String(x).trim()); } }); }\nconst estFrancais = function (x) { return /^(\\+33|0033|0)[1-9]/.test(x.replace(/[\\s.-]/g, '')); };\nconst uniques = liste.filter(function (x, i) { return liste.indexOf(x) === i && estFrancais(x); });\nconst estMobile = function (x) { return /^(\\+33|0033|0)[67]/.test(x.replace(/[\\s.-]/g, '')); };\nconst mobile = uniques.find(estMobile);\nconst principal = mobile || uniques[0] || '';\nconst secondaire = uniques.find(function (x) { return x !== principal; }) || '';\nconst contact = $('Split Contacts Batch').item.json;\nconst jour = String(new Date().setUTCHours(0,0,0,0));\nconst props = principal ? { phone: principal, source_du_telephone: 'lemlist', date_d_enrichissement: jour } : { date_d_enrichissement: jour };\nif (principal && secondaire) { props.numero_de_telephone_secondaire = secondaire; }\nif (!principal && liste.length) { props.source_du_telephone = 'numero_errone'; }\nreturn { json: { contact_id: contact.id, trouve: !!principal, statut: $json.enrichmentStatus || '', props } };"
+      }
+    },
+    {
+      "id": "ad46dd16-480c-460c-88b2-ddbd15f9ce36",
+      "name": "Wait 40s (Poll 2)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        480
+      ],
+      "parameters": {
+        "amount": 40
+      },
+      "webhookId": "webhook-id-placeholder-2"
+    },
+    {
+      "id": "de041644-d69e-4aec-b5c1-30ed34abaf73",
+      "name": "Enrichment API - Poll Result 2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2200,
+        480
+      ],
+      "parameters": {
+        "url": "=https://api.lemlist.com/api/enrich/{{ $('Enrichment API - Start Async Lookup').item.json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "lemlistApi",
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f08f149e-d781-40c6-8ffb-d22a7d0174d5",
+      "name": "Completed? (Attempt 2)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2420,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c-t2",
+              "leftValue": "={{ !!$json.enrichmentStatus && !['in-progress', 'pending', 'queued', 'processing'].includes($json.enrichmentStatus) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "beead0a0-e448-42c6-972d-23b218d9e0be",
+      "name": "Wait 60s (Poll 3)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        660
+      ],
+      "parameters": {
+        "amount": 60
+      },
+      "webhookId": "webhook-id-placeholder-3"
+    },
+    {
+      "id": "39fbe0fb-4f46-4d03-8479-742b8d7a6ee2",
+      "name": "Enrichment API - Poll Result 3",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2860,
+        660
+      ],
+      "parameters": {
+        "url": "=https://api.lemlist.com/api/enrich/{{ $('Enrichment API - Start Async Lookup').item.json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "lemlistApi",
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bfa735ee-27ec-4806-bff1-b7be581c6f0e",
+      "name": "Completed? (Attempt 3)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3080,
+        660
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c-t3",
+              "leftValue": "={{ !!$json.enrichmentStatus && !['in-progress', 'pending', 'queued', 'processing'].includes($json.enrichmentStatus) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "19596a12-8dee-46e2-86df-faea769eee9d",
+      "name": "Defer Timeout to Next Run",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3300,
+        840
+      ]
+    },
+    {
+      "id": "629a266d-b793-44b8-8c08-00e3fa0e4abc",
+      "name": "Stop - Monthly Spend Cap Reached",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        660,
+        480
+      ]
+    },
+    {
+      "id": "3efb970d-186f-44b1-87c4-8001c1fd0b18",
+      "name": "HubSpot - Write Enriched Phone",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3520,
+        300
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.hubapi.com/crm/v3/objects/contacts/{{ $json.contact_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: $json.props }) }}",
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every 15 Min Schedule (Weekdays)": {
+      "main": [
+        [
+          {
+            "node": "HubSpot - Count Monthly Enriched Phones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot - Count Monthly Enriched Phones": {
+      "main": [
+        [
+          {
+            "node": "Monthly Credit Cap Remaining?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly Credit Cap Remaining?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot - Search Contacts Missing Phone",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop - Monthly Spend Cap Reached",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot - Search Contacts Missing Phone": {
+      "main": [
+        [
+          {
+            "node": "Split Contacts Batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Contacts Batch": {
+      "main": [
+        [
+          {
+            "node": "Enrichment API - Start Async Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrichment API - Start Async Lookup": {
+      "main": [
+        [
+          {
+            "node": "Wait 20s (Poll 1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 20s (Poll 1)": {
+      "main": [
+        [
+          {
+            "node": "Enrichment API - Poll Result 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrichment API - Poll Result 1": {
+      "main": [
+        [
+          {
+            "node": "Completed? (Attempt 1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completed? (Attempt 1)": {
+      "main": [
+        [
+          {
+            "node": "Extract & Rank Mobile-First Phone",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait 40s (Poll 2)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract & Rank Mobile-First Phone": {
+      "main": [
+        [
+          {
+            "node": "HubSpot - Write Enriched Phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 40s (Poll 2)": {
+      "main": [
+        [
+          {
+            "node": "Enrichment API - Poll Result 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrichment API - Poll Result 2": {
+      "main": [
+        [
+          {
+            "node": "Completed? (Attempt 2)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completed? (Attempt 2)": {
+      "main": [
+        [
+          {
+            "node": "Extract & Rank Mobile-First Phone",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait 60s (Poll 3)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 60s (Poll 3)": {
+      "main": [
+        [
+          {
+            "node": "Enrichment API - Poll Result 3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrichment API - Poll Result 3": {
+      "main": [
+        [
+          {
+            "node": "Completed? (Attempt 3)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completed? (Attempt 3)": {
+      "main": [
+        [
+          {
+            "node": "Extract & Rank Mobile-First Phone",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Defer Timeout to Next Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "enrichment"
+    },
+    {
+      "name": "spend-guard"
+    },
+    {
+      "name": "hubspot"
+    },
+    {
+      "name": "lemlist"
+    }
+  ]
+}

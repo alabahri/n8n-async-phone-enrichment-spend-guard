@@ -1,0 +1,160 @@
+{
+  "name": "02 - Daily Enrichment Credit Balance Guardrail Alert",
+  "description": "Weekday 08:30 check against Lemlist team credits endpoint firing a proactive Slack alert whenever balance drops below 400 credits.",
+  "nodes": [
+    {
+      "id": "1041604d-c84e-4da8-ac68-b79070e81d72",
+      "name": "Weekdays 08:30 AM Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 8 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "622cd919-b1d5-42a0-be9f-3b4f13a3b63f",
+      "name": "Fetch Remaining Enrichment Credits",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "url": "https://api.lemlist.com/api/team/credits",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "lemlistApi",
+        "options": {}
+      }
+    },
+    {
+      "id": "86de117e-17fb-41e0-b72e-49ab4ede29e5",
+      "name": "Balance Below 400 Credits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c-bas",
+              "leftValue": "={{ Number($json.credits || 0) < 400 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "9c412136-8aed-44d6-94a8-923dec032741",
+      "name": "Slack - Low Credit Alert (#ops-alerts)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "authentication": "accessToken",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#ops-alerts"
+        },
+        "messageType": "text",
+        "text": "=:warning: Low phone enrichment credit balance: {{ $json.credits }} credits remaining (~{{ Math.floor(($json.credits || 0) / 20) }} lookups). Top up credits to keep outbound dialer lists populated.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "webhookId": "webhook-id-placeholder-1"
+    }
+  ],
+  "connections": {
+    "Weekdays 08:30 AM Schedule": {
+      "main": [
+        [
+          {
+            "node": "Fetch Remaining Enrichment Credits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Remaining Enrichment Credits": {
+      "main": [
+        [
+          {
+            "node": "Balance Below 400 Credits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Balance Below 400 Credits?": {
+      "main": [
+        [
+          {
+            "node": "Slack - Low Credit Alert (#ops-alerts)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "enrichment"
+    },
+    {
+      "name": "spend-guard"
+    },
+    {
+      "name": "slack"
+    }
+  ]
+}
