@@ -1,5 +1,6 @@
 # Async Waterfall Phone Enrichment with Hard Spend Guardrails
 
+[![CI](https://github.com/alabahri/n8n-async-phone-enrichment-spend-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/alabahri/n8n-async-phone-enrichment-spend-guard/actions/workflows/ci.yml)
 ![n8n](https://img.shields.io/badge/n8n-2_Workflows-EA4B71?style=flat-square&logo=n8n&logoColor=white)
 ![Async Backoff](https://img.shields.io/badge/Polling-20s_→_40s_→_60s-3B82F6?style=flat-square)
 ![Spend Cap](https://img.shields.io/badge/Spend_Cap-10k_Credits%2FMo-F59E0B?style=flat-square)
@@ -34,8 +35,6 @@ Third-party phone enrichment APIs are slow, asynchronous, and expensive when mis
 ---
 
 ## Visual Architecture
-
-![Workflow Architecture](docs/workflow-diagram.png)
 
 ### Execution Flow
 
